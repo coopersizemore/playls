@@ -342,10 +342,64 @@ def test_imported_skips_show_but_short_starts_dont_count_as_plays(client, db, us
     assert track["listening"]["starts"] == 4 and track["listening"]["skips"] == 3
 
 
+def _account_row(title, artist, minutes_ago, ms=200000, second=0):
+    """A row as the browser sends it from StreamingHistory_music_*.json (no uri, minute precision)."""
+    ts = (utcnow() - timedelta(minutes=minutes_ago)).replace(second=second, microsecond=0).isoformat() + "Z"
+    return {"ts": ts, "ms_played": ms, "track": title, "artist": artist}
+
+
+def test_account_data_import_uses_song_keys(client, db, user, spotify):
+    from helpers import backdate_rotation, make_rotation, spotify_item
+
+    rot = make_rotation(client, spotify, [spotify_item("k1", 100)])  # "Song k1" by "Artist A"
+    backdate_rotation(db, rot["id"], 100)
+    rows = [
+        _account_row("Song k1", "Artist A", 60 * 24 * 3),
+        # The same minute as the play above (a full play and a skip often share one): kept apart
+        _account_row("Song k1", "Artist A", 60 * 24 * 3, second=1),
+        _account_row("Unknown Track", "Unknown Artist", 60 * 24 * 4),  # a local file
+    ]
+    body = client.post("/api/user/me/listening/import", json={"rows": rows}).json()
+    assert body == {"received": 2, "added": 2, "duplicates": 0}
+    plays = db.query(PlayEventDB).filter_by(source="import").all()
+    assert len({p.track_id for p in plays}) == 1 and plays[0].track_id.startswith("k:") and plays[0].uri is None
+    track = client.get(f"/api/rotation/{rot['id']}/tracks").json()[0]
+    assert track["listening"]["plays"] == 2
+    assert client.post("/api/user/me/listening/import", json={"rows": rows}).json()["added"] == 0
+
+
+def test_account_data_import_skips_plays_already_imported_from_extended(client, db, user, spotify):
+    extended = _export_row("x", 0, title="Song x")
+    extended["ts"] = (utcnow() - timedelta(days=5)).replace(microsecond=0).isoformat() + "Z"
+    client.post("/api/user/me/listening/import", json={"rows": [extended]})
+    # The account-data export has the same play, rounded to the minute
+    basic = _account_row("Song x", "Artist A", 60 * 24 * 5 - 1)
+    assert client.post("/api/user/me/listening/import", json={"rows": [basic]}).json()["duplicates"] == 1
+
+
+def test_rediscover_looks_up_account_data_songs_once(client, db, user, spotify):
+    rid = _busy_rotation(client, db, user, spotify)
+    old = [_account_row("Old Song", "Old Artist", 60 * 24 * d) for d in (120, 130, 140, 150, 160, 170)]
+    gone = [_account_row("Gone Song", "Old Artist", 60 * 24 * d + 30) for d in (120, 130, 140, 150, 160, 170)]
+    client.post("/api/user/me/listening/import", json={"rows": old + gone})
+    found = track_object("real1", name="Old Song", artists=(("Old Artist", "ar"),))
+    spotify.search_results['track:"Old Song" artist:"Old Artist"'] = [found]
+    deck = client.get(f"/api/rotation/{rid}/restock/deck/rediscover").json()
+    assert [c["track_id"] for c in deck["items"]] == ["real1"]
+    # Plays now carry the real id; the song search didn't find is marked and not searched again
+    assert {p.track_id for p in db.query(PlayEventDB).filter_by(title="Old Song")} == {"real1"}
+    assert {p.track_id[:2] for p in db.query(PlayEventDB).filter_by(title="Gone Song")} == {"x:"}
+    searches = sum(1 for c in spotify.calls if c[0] == "search")
+    client.get(f"/api/rotation/{rid}/restock/deck/rediscover")
+    assert sum(1 for c in spotify.calls if c[0] == "search") == searches
+
+
 def test_import_validation(client, db, user):
     assert client.post("/api/user/me/listening/import", json={"rows": [{"ts": "x"}]}).status_code == 422
     bad_uri = {**_export_row("a", 1), "uri": "spotify:episode:abc"}
     assert client.post("/api/user/me/listening/import", json={"rows": [bad_uri]}).status_code == 422
+    nameless = {"ts": "2026-01-01T00:00:00Z", "ms_played": 100000, "track": "Song"}  # no uri, no artist
+    assert client.post("/api/user/me/listening/import", json={"rows": [nameless]}).status_code == 422
     client.put("/api/user/me/settings", json={"listening_enabled": False})
     assert client.post("/api/user/me/listening/import", json={"rows": []}).status_code == 409
 

@@ -5,6 +5,7 @@ opened (POST /user/me/listening/capture, at most every CAPTURE_EVERY per user), 
 login, and from the daily cron (`capture_all`). Stats (`for_rotation`, `song_plays`, ...)
 read the stored history; nothing here calls Spotify except capture.
 """
+import hashlib
 import logging
 import time
 from bisect import bisect_left
@@ -32,7 +33,7 @@ from rest_api.database.models.user import DEMO, UserDB
 from rest_api.services import health
 from rest_api.services import listening_logic as logic
 from rest_api.services.auth_service import missing_scopes
-from rest_api.services.restock_logic import song_key
+from rest_api.services.restock_logic import song_key, track_meta
 from rest_api.services.spotify.spotify_service import SpotifyAPIError
 from rest_api.services.spotify.spotify_service import SpotifyService as ss
 
@@ -209,13 +210,33 @@ def purge(db: orm.Session) -> int:
     return n
 
 
-# ---------- import (Extended Streaming History) ----------
+# ---------- import (Spotify's exports) ----------
+#
+# Two formats (both parsed in the browser, see ListeningImport.js):
+# - Extended streaming history: every row has a track URI, so plays get real track ids.
+# - Account data (StreamingHistory_music_*.json): names only. Those plays get a placeholder id
+#   derived from the song key ("k:…"). Stats match plays by song key too, so they count like any
+#   other play; Rediscover looks the song up on Spotify when it first needs a playable id
+#   (`resolve_imported_song`), and a song search can't find is marked "x:…" so it isn't retried.
+
+PLACEHOLDER_PREFIX = "k:"
+UNRESOLVED_PREFIX = "x:"
+UNKNOWN_NAMES = {"unknown track", "unknown artist"}  # local files in the account-data export
+
+
+def placeholder_track_id(key: str) -> str:
+    return PLACEHOLDER_PREFIX + hashlib.sha1(key.encode()).hexdigest()[:40]
+
+
+def is_placeholder(track_id: str | None) -> bool:
+    return bool(track_id) and track_id[:2] in (PLACEHOLDER_PREFIX, UNRESOLVED_PREFIX)
+
 
 @dataclass
 class ImportRow:
     ts: datetime
     ms_played: int
-    uri: str
+    uri: str | None  # None for the account-data export
     track: str | None
     artist: str | None
     album: str | None
@@ -223,48 +244,60 @@ class ImportRow:
     skipped: bool | None
 
 
+def _usable(r: ImportRow) -> bool:
+    if r.uri is not None:
+        return r.uri.startswith("spotify:track:")
+    return bool(r.track and r.artist) and r.track.casefold() not in UNKNOWN_NAMES \
+        and r.artist.casefold() not in UNKNOWN_NAMES
+
+
 def import_plays(db: orm.Session, user: UserDB, rows: list[ImportRow]) -> dict[str, int]:
-    """Add plays from the user's Spotify export. Rows already captured from the API (same
-    song within a few minutes), duplicates and rows past retention are left out."""
+    """Add plays from the user's Spotify export. Duplicates and rows past retention are left out:
+    - a row at a time already saved;
+    - a row near a captured play of the same song (the API and the export time the same play
+      a little differently);
+    - for account-data rows (minute precision, no URI), a row near any play of the same song
+      saved before this import, so importing both exports for the same months doesn't double up.
+    """
     now = utcnow()
     cutoff = now - timedelta(days=RETENTION_DAYS)
-    rows = sorted(
-        (r for r in rows if r.ts >= cutoff and r.ts <= now and r.uri.startswith("spotify:track:")),
-        key=lambda r: r.ts,
-    )
+    rows = sorted((r for r in rows if cutoff <= r.ts <= now and _usable(r)), key=lambda r: r.ts)
     stats = {"added": 0, "duplicates": 0, "received": len(rows)}
     if not rows:
         return stats
     lo, hi = rows[0].ts - IMPORT_MATCH_WINDOW, rows[-1].ts + IMPORT_MATCH_WINDOW
     taken = set()
-    captured: dict[str, list[datetime]] = defaultdict(list)
+    captured: dict[str, list[datetime]] = defaultdict(list)  # API plays
+    saved: dict[str, list[datetime]] = defaultdict(list)  # every play saved before this import
     for played_at, key, source in db.query(PlayEventDB.played_at, PlayEventDB.song_key, PlayEventDB.source).filter(
         PlayEventDB.user_id == user.id, PlayEventDB.played_at >= lo, PlayEventDB.played_at <= hi
     ):
         taken.add(played_at)
-        if source == API and key:
-            captured[key].append(played_at)
-    for times in captured.values():
+        if key:
+            saved[key].append(played_at)
+            if source == API:
+                captured[key].append(played_at)
+    for times in (*captured.values(), *saved.values()):
         times.sort()
 
-    def near_captured(key, ts) -> bool:
-        times = captured.get(key) or []
+    def near(index, key, ts) -> bool:
+        times = index.get(key) or []
         i = bisect_left(times, ts - IMPORT_MATCH_WINDOW)
         return i < len(times) and times[i] <= ts + IMPORT_MATCH_WINDOW
 
     for r in rows:
-        track_id = r.uri.split(":")[2][:64]
         title = (r.track or "")[:300] or None
         artists = (r.artist or "")[:500] or None
         key = song_key(title, artists)
-        if r.ts in taken or (key and near_captured(key, r.ts)):
+        if r.ts in taken or (key and near(captured if r.uri else saved, key, r.ts)):
             stats["duplicates"] += 1
             continue
         taken.add(r.ts)
+        track_id = r.uri.split(":")[2][:64] if r.uri else placeholder_track_id(key)
         db.add(PlayEventDB(
-            user_id=user.id, track_id=track_id, song_key=key, uri=r.uri[:128], title=title, artists=artists,
-            album=(r.album or "")[:300] or None, played_at=r.ts, source=IMPORT, ms_played=r.ms_played,
-            skipped=r.skipped, reason_end=(r.reason_end or "")[:20] or None,
+            user_id=user.id, track_id=track_id, song_key=key, uri=r.uri[:128] if r.uri else None, title=title,
+            artists=artists, album=(r.album or "")[:300] or None, played_at=r.ts, source=IMPORT,
+            ms_played=r.ms_played, skipped=r.skipped, reason_end=(r.reason_end or "")[:20] or None,
         ))
         stats["added"] += 1
     first, last = rows[0].ts, rows[-1].ts
@@ -282,6 +315,41 @@ def import_plays(db: orm.Session, user: UserDB, rows: list[ImportRow]) -> dict[s
     db.commit()
     health.count("listening.imported", stats["added"])
     return stats
+
+
+async def resolve_imported_song(db: orm.Session, user: UserDB, track_id: str) -> dict[str, Any] | None:
+    """Find a playable Spotify track for an account-data song (placeholder id) by searching its
+    title and artist; only an exact song-key match counts. On a match, every play of that song
+    gets the real id, so the lookup happens once. With no match the plays are marked unresolved
+    and not looked up again. Returns the track's meta, or None."""
+    if not track_id.startswith(PLACEHOLDER_PREFIX):
+        return None
+    play = db.query(PlayEventDB).filter(PlayEventDB.user_id == user.id, PlayEventDB.track_id == track_id).first()
+    if play is None or not play.title:
+        return None
+    artist = (play.artists or "").split(", ")[0]
+    query = f'track:"{play.title.replace(chr(34), "")}" artist:"{artist.replace(chr(34), "")}"'
+    try:
+        result = await ss.search(query, user, db, "track", 5)
+    except (SpotifyAPIError, httpx.HTTPError):
+        logger.warning("Lookup of an imported song failed", exc_info=True)
+        return None  # try again next time
+    meta = next((
+        m for m in map(track_meta, ((result or {}).get("tracks") or {}).get("items") or [])
+        if m and song_key(m["title"], m["artists"]) == play.song_key
+    ), None)
+    plays = db.query(PlayEventDB).filter(PlayEventDB.user_id == user.id, PlayEventDB.track_id == track_id)
+    if meta is None:
+        plays.update({"track_id": UNRESOLVED_PREFIX + track_id[len(PLACEHOLDER_PREFIX):]},
+                     synchronize_session=False)
+        health.count("listening.import_unresolved")
+    else:
+        plays.update({
+            "track_id": meta["track_id"], "uri": meta["uri"], "image_url": meta["image_url"],
+            "duration_ms": meta["duration_ms"], "album": meta["album"],
+        }, synchronize_session=False)
+    db.commit()
+    return meta
 
 
 # ---------- reading the history ----------

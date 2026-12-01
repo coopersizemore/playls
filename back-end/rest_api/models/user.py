@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class User(BaseModel):
@@ -63,17 +63,29 @@ class ListeningStatusOut(BaseModel):
 
 
 class ImportPlayIn(BaseModel):
-    """One row of Spotify's Extended Streaming History export, trimmed in the browser."""
+    """One play from a Spotify export, trimmed in the browser. Two formats arrive here:
+
+    - Extended streaming history (Streaming_History_Audio_*.json): a track URI, second-precision
+      `ts`, `skipped` and `reason_end`.
+    - Account data (StreamingHistory_music_*.json): only `endTime` (minute precision), track and
+      artist names and `msPlayed`. These rows have no `uri`, so track and artist are required.
+    """
     model_config = ConfigDict(extra="forbid")
 
     ts: datetime
     ms_played: int = Field(..., ge=0, le=24 * 3600 * 1000)
-    uri: str = Field(..., min_length=15, max_length=128, pattern=r"^spotify:track:[A-Za-z0-9]+$")
+    uri: str | None = Field(None, min_length=15, max_length=128, pattern=r"^spotify:track:[A-Za-z0-9]+$")
     track: str | None = Field(None, max_length=300)
     artist: str | None = Field(None, max_length=500)
     album: str | None = Field(None, max_length=300)
     reason_end: str | None = Field(None, max_length=40)
     skipped: bool | None = None
+
+    @model_validator(mode="after")
+    def _identifiable(self):
+        if self.uri is None and not (self.track and self.artist):
+            raise ValueError("a play needs a track uri, or a track and artist name")
+        return self
 
 
 MAX_IMPORT_ROWS = 5000

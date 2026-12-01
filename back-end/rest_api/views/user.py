@@ -88,8 +88,8 @@ async def import_listening(
     current_user: UserDB = Depends(AuthService.get_current_user_from_token),
     db: Session = Depends(get_db),
 ):
-    """Add plays from Spotify's Extended Streaming History export (up to 5,000 rows per
-    request; the browser reads the files and sends them in chunks)."""
+    """Add plays from a Spotify export, either Extended streaming history or the basic account
+    data (up to 5,000 rows per request; the browser reads the files and sends them in chunks)."""
     if current_user.provider == DEMO:
         raise HTTPException(status_code=400, detail="The demo can't import listening history")
     if not listening.enabled(current_user):

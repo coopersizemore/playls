@@ -43,7 +43,7 @@ async def get_deck(
     if source == "picks":
         return restock.picks_deck(db, rotation, user, tz_offset)
     if source == "rediscover":
-        return restock.rediscover_deck(db, rotation, user, tz_offset)
+        return await restock.rediscover_deck(db, rotation, user, tz_offset)
     return await restock.suggested_deck(db, rotation, user, tz_offset, refresh)
 
 

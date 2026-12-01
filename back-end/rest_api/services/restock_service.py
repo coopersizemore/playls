@@ -448,12 +448,19 @@ REDISCOVER_PAST_DAYS = (90, 365)  # "back then": 3 to 12 months ago
 REDISCOVER_RECENT_DAYS = 60  # "lately"
 REDISCOVER_MIN_PAST_PLAYS = 5
 REDISCOVER_MAX_RECENT_PLAYS = 1
+REDISCOVER_MAX_LOOKUPS = 10  # Spotify searches per deck for songs known only from the account-data export
 
 
-def rediscover_deck(db: orm.Session, rotation: RotationDB, user: UserDB, tz_offset_minutes: int = 0) -> DeckOut:
+async def rediscover_deck(
+    db: orm.Session, rotation: RotationDB, user: UserDB, tz_offset_minutes: int = 0
+) -> DeckOut:
     """Songs the user played a lot 3 to 12 months ago (or a long-term top track) but hardly in
     the last 60 days, and that aren't in any of their rotations. Needs 60+ days of history
-    to say "not lately"."""
+    to say "not lately".
+
+    Songs known only from the account-data export have no Spotify id yet: those near the top of
+    the deck are looked up (a few per load; see listening.resolve_imported_song), and the ones
+    search couldn't find are left out."""
     now = utcnow()
     recent_start = now - timedelta(days=REDISCOVER_RECENT_DAYS)
     if not listening.enabled(user) or user.listening_since is None or user.listening_since > recent_start:
@@ -480,8 +487,13 @@ def rediscover_deck(db: orm.Session, rotation: RotationDB, user: UserDB, tz_offs
         if p.played_at >= recent_start:
             song["recent"] += 1
         song["last"] = p.played_at
-        # Prefer captured plays for display (imported ones have no artwork)
-        if song["meta"] is None or (p.source == PLAY_API and song["meta"]["image_url"] is None):
+        # Prefer plays with a real track id, then captured plays for display (imported ones
+        # have no artwork)
+        real = not listening.is_placeholder(p.track_id)
+        current = song["meta"]
+        if current is None or (real and listening.is_placeholder(current["track_id"])) or (
+            real and p.source == PLAY_API and current["image_url"] is None
+        ):
             song["meta"] = {
                 "track_id": p.track_id, "uri": p.uri or f"spotify:track:{p.track_id}",
                 "title": p.title or "Unknown track", "artists": p.artists, "album": p.album,
@@ -498,6 +510,7 @@ def rediscover_deck(db: orm.Session, rotation: RotationDB, user: UserDB, tz_offs
         eligible_past = song["past"] >= REDISCOVER_MIN_PAST_PLAYS or (key in long_term and song["past"] >= 1)
         if (
             not eligible_past or song["recent"] > REDISCOVER_MAX_RECENT_PLAYS or meta["track_id"] in hidden
+            or meta["track_id"].startswith(listening.UNRESOLVED_PREFIX)
             or in_rotation.find_meta(meta) is not None or is_elsewhere(elsewhere, meta)
         ):
             continue
@@ -509,9 +522,20 @@ def rediscover_deck(db: orm.Session, rotation: RotationDB, user: UserDB, tz_offs
         picked.append((meta, listening_logic.rediscover_reason(song["past"], peak), weight))
         weights.append(weight)
     ordered = logic.weighted_order(picked, weights, _seed(user, rotation, REDISCOVER, today))
-    return DeckOut(source=REDISCOVER, items=with_listening(db, user, [
-        _candidate(meta, REDISCOVER, reason=reason, score=round(w, 4)) for meta, reason, w in ordered[:deck_size(user)]
-    ]))
+    items, lookups = [], 0
+    for meta, reason, w in ordered:
+        if len(items) >= deck_size(user):
+            break
+        if listening.is_placeholder(meta["track_id"]):
+            if lookups >= REDISCOVER_MAX_LOOKUPS:
+                continue
+            lookups += 1
+            found = await listening.resolve_imported_song(db, user, meta["track_id"])
+            if found is None or found["track_id"] in hidden or is_elsewhere(elsewhere, found):
+                continue
+            meta = found
+        items.append(_candidate(meta, REDISCOVER, reason=reason, score=round(w, 4)))
+    return DeckOut(source=REDISCOVER, items=with_listening(db, user, items))
 
 
 # ---------- 5. search ----------

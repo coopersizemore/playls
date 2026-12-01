@@ -302,10 +302,16 @@ PlayLS approximates what the user listens to, so reviews can lean on "you listen
   - Needs 60 days of history.
   - Weighted by past plays and how long since the last one, with the usual Not now penalty.
   - Adds reuse the stored track details.
-- **Import** (Extended Streaming History):
-  - The browser reads the `Streaming_History_Audio_*.json` files and sends song plays from the last year, 5,000 rows per request (`POST /user/me/listening/import`).
-  - Rows within 4 minutes of a captured play of the same song are dropped.
-  - Rows under 30 s are stored as starts (with `skipped`, `ms_played`, `reason_end`) but never counted as plays.
+- **Import** (either of Spotify's exports, parsed in the browser by `ListeningImport.js`):
+  - Song plays from the last year are sent 5,000 rows per request (`POST /user/me/listening/import`).
+  - **Extended streaming history** (`Streaming_History_Audio_*.json`: `ts`, `spotify_track_uri`, `ms_played`, `skipped`, `reason_end`): rows keep their track id. Rows under 30 s are stored as starts (with `skipped`, `ms_played`, `reason_end`) but never counted as plays.
+  - **Account data** (`StreamingHistory_music_*.json`: `endTime` UTC to the minute, `trackName`, `artistName`, `msPlayed`):
+    - There's no URI and no skip flag. Rows under 30 s and local files ("Unknown Track") are dropped in the browser.
+    - Rows that share a minute get one-second offsets in file order, so each stays distinct and re-imports match.
+    - Plays get a placeholder id, `k:` + a hash of the song key. Stats match by song key, so they count normally.
+    - Rediscover searches Spotify for placeholder songs near the top of its deck (10 per load), using an exact song-key match. A match rewrites the plays to the real id; a miss marks them `x:` so they aren't searched again.
+  - Rows within 4 minutes of a captured play of the same song are dropped. Account-data rows are also dropped near any play of the same song saved before that import, so importing both exports doesn't double count.
+  - `Marquee.json` (in the account-data export) is per-artist listener segments; it isn't imported.
   - The import moves `listening_since` back and clears gaps inside its range. It records a gap if it ends before captured history begins.
   - The 365-day retention applies to imported rows too. Not available in the demo.
 - **Monthly recap** (`GET /rotation/{id}/recap?month=`, computed on demand, Recap page):

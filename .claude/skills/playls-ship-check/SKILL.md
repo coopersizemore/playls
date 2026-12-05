@@ -36,7 +36,7 @@ Report the actual results. If something can't be verified locally (the browser U
 
 ## After the user pushes
 ```bash
-curl -s https://playls.vercel.app/api                            # expect {"message": "PlayLS API is running"}
+curl -s https://playls.coopersizemore.dev/api                    # expect {"message": "PlayLS API is running"}
 vercel ls playls --environment production                        # is the new deployment Ready?
 vercel inspect <deployment-id> --logs | grep -iE "install|python|error"   # build log: "requirements.txt"?
 vercel logs --deployment <deployment-url> --since 30m             # runtime tracebacks

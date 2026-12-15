@@ -45,6 +45,7 @@ export const DemoLanding = () => {
         </Button>
         <Typography variant="body2" color="text.secondary" sx={{ mt: 4 }}>
           Have access already? <Link href="/" underline="hover">Log in with Spotify</Link>
+          {' · '}<Link href="/privacy" underline="hover">Privacy policy</Link>
         </Typography>
       </Container>
     </Box>

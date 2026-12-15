@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -13,6 +13,7 @@ import {
   DialogTitle,
   Avatar,
   FormControlLabel,
+  Link,
   Switch,
   List,
   ListItem,
@@ -337,6 +338,9 @@ const PrivacyCard = () => {
         <Typography variant="body2" color="text.secondary" mt={1}>
           {USAGE_DATA_TEXT} Turning this off also deletes the usage data already recorded for you.
         </Typography>
+        <Typography variant="body2" mt={2}>
+          <Link component={RouterLink} to="/privacy" underline="hover">Privacy policy</Link>
+        </Typography>
       </CardContent>
     </Card>
   );
@@ -420,8 +424,8 @@ const Settings = () => {
         <CardContent>
           <Typography variant="h6" gutterBottom>Delete account</Typography>
           <Typography color="text.secondary" paragraph>
-            Removes your rotations, review history and stored Spotify tokens from PlayLS.
-            Your Spotify playlists are not changed.
+            Removes your rotations, review history, listening history and stored Spotify tokens from
+            PlayLS. Your Spotify playlists are not changed.
           </Typography>
           <Button variant="outlined" color="error" onClick={() => setConfirmDelete(true)}>
             Delete my PlayLS account

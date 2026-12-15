@@ -9,6 +9,7 @@ import RotationPage from './components/RotationPage';
 import Settings from './components/Settings';
 import Restock from './components/Restock';
 import AdminPicks from './components/AdminPicks';
+import Privacy from './components/Privacy';
 import { RequireAuth } from './components/Layout';
 import { AuthProvider } from './contexts/AuthContext';
 import { DEMO_BASENAME, IS_DEMO } from './demo';
@@ -28,6 +29,7 @@ function App() {
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/login" element={<Login />} />
+            <Route path="/privacy" element={<Privacy />} />
             <Route path="/rotation/:rotationId" element={authed(<RotationPage />)} />
             <Route path="/rotation/:rotationId/review" element={authed(<Review />)} />
             <Route path="/rotation/:rotationId/history" element={authed(<History />)} />

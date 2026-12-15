@@ -208,12 +208,30 @@ class SpotifyOAuthService:
             )
 
             if response.status_code != 200:
+                if response.status_code == 400 and _oauth_error(response) == "invalid_grant":
+                    raise SpotifyRevokedError()
                 raise HTTPException(
                     status_code=400,
                     detail="Failed to refresh access token"
                 )
 
             return response.json()
+
+
+def _oauth_error(response: httpx.Response) -> str | None:
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    return body.get("error") if isinstance(body, dict) else None
+
+
+class SpotifyRevokedError(HTTPException):
+    """Spotify rejected the refresh token (invalid_grant): the user removed PlayLS's access in
+    Spotify, or the token is otherwise dead. Only a new login fixes it."""
+
+    def __init__(self):
+        super().__init__(status_code=400, detail="PlayLS no longer has access to Spotify. Log in again.")
 
 
 class AuthService:
@@ -321,7 +339,13 @@ class AuthService:
                 )
 
             # Refresh the token
-            token_data = await SpotifyOAuthService.refresh_access_token(user.refresh_token)
+            try:
+                token_data = await SpotifyOAuthService.refresh_access_token(user.refresh_token)
+            except SpotifyRevokedError:
+                if user.spotify_revoked_at is None:
+                    user.spotify_revoked_at = utcnow()
+                    db.commit()
+                raise
 
             # Update user with new token
             user.access_token = token_data["access_token"]
@@ -332,6 +356,7 @@ class AuthService:
                 user.refresh_token = token_data["refresh_token"]
             if token_data.get("scope"):
                 user.granted_scopes = token_data["scope"]
+            user.spotify_revoked_at = None
 
             db.commit()
             db.refresh(user)

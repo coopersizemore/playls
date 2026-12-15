@@ -105,6 +105,7 @@ async def spotify_callback(
             existing_user.token_expires_at = token_expires_at
             existing_user.display_name = display_name
             existing_user.granted_scopes = granted_scopes
+            existing_user.spotify_revoked_at = None  # reconnected
             db.commit()
             db.refresh(existing_user)
             user = existing_user

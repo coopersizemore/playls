@@ -161,7 +161,7 @@ Severity: **High** = can silently lose or corrupt review state. **Medium** = wro
    - Every sync fails, and the cron fails silently for that user. Auto rotations stop turning over.
    - The UI only shows "Couldn't reach Spotify." There's no "reconnect Spotify" prompt unless scopes are missing.
    - Removing a user from the Personal-tier allowlist looks the same (403s).
-   - **Fix:** detect a failed refresh (`invalid_grant`) and send the user through login again.
+   - **Partly fixed 2026-12-15:** a refresh answered with `invalid_grant` raises `SpotifyRevokedError` and stamps `users.spotify_revoked_at` (cleared by the next login or successful refresh). The daily cron checks every account's token (`user_service.check_spotify_access`) and deletes accounts still disconnected after 2 days (`purge_disconnected`), as Spotify's Developer Terms require deletion within 5 days. There's still no "reconnect Spotify" prompt in the UI.
 2. **Quota exhausted (Medium).**
    - It's shared across every app on the developer account, so it can be used up by something other than PlayLS.
    - PlayLS doesn't remember being rate-limited between requests. Every page load tries Spotify again, gets a fast 429, and shows stale data with a warning. That's correct but noisy, and the cron fails for the day.

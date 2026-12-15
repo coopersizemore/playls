@@ -68,6 +68,9 @@ class UserDB(Base):
 
     # Space-separated OAuth scopes granted at the last login (to detect missing ones)
     granted_scopes = Column(Text, nullable=True)
+    # Set when Spotify rejects the refresh token (access removed in Spotify); cleared by the next
+    # login or refresh. The cron deletes accounts left disconnected (user_service.purge_disconnected)
+    spotify_revoked_at = Column(DateTime, nullable=True)
 
     @property
     def is_demo(self) -> bool:

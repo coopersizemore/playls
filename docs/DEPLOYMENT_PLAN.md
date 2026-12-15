@@ -1,6 +1,6 @@
 # Deployment plan: Supabase + Vercel
 
-Scope: personal use and demos. That means one Supabase project, one Spotify app (Development Mode, at most 5 allowlisted users, and the owner needs Premium), a Vercel production deployment at **https://playls.coopersizemore.dev** (`playls.vercel.app` 308-redirects there), and local development with `vercel dev`. Local and prod share the one database.
+Scope: personal use and demos. That means one Supabase project, one Spotify app (Personal tier, formerly Development Mode: at most 5 allowlisted users, and the owner needs Premium), a Vercel production deployment at **https://playls.coopersizemore.dev** (`playls.vercel.app` 308-redirects there), and local development with `vercel dev`. Local and prod share the one database.
 
 Tags: **[YOU]** means it needs your accounts, dashboards or secrets. **[CLAUDE]** means Claude Code does it in the repo.
 

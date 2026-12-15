@@ -3,7 +3,7 @@
 Owner decisions as of Nov 2026. [PROJECT_STATUS.md](PROJECT_STATUS.md) has the build plan, and [mvp.txt](mvp.txt) has the original product spec, annotated.
 
 ## Scope
-- **Spotify only, personal use.** Build for Spotify Development Mode (at most 5 allowlisted users). Nothing gets designed for public scale.
+- **Spotify only, personal use.** Build for Spotify's Personal tier (formerly Development Mode: at most 5 allowlisted users). Nothing gets designed for public scale.
 - **Architecture stays:** Supabase Postgres, Vercel (`api` + `web` services on one domain), Spotify OAuth, and the session cookie.
 - **Apple Music is out of scope (owner decision, 2026-11-27).** The Apple Music API can't remove tracks from library playlists (confirmed), so PlayLS's core "remove" action can't work there. Don't plan or build for it. The `provider` columns stay: demo accounts use `provider = 'demo'`.
 
@@ -14,7 +14,7 @@ Owner decisions as of Nov 2026. [PROJECT_STATUS.md](PROJECT_STATUS.md) has the b
 | Restock (adding songs) | **Built (2026-11-22)**: four sources, plus Rediscover from listening history (2026-11-25). See "Restock" and "Listening history" below. |
 | Curated "PlayLS pick" | **Built**: curated by admins (`ADMIN_SPOTIFY_IDS`) in-app and shared by all users. |
 | Skip detection, "most skipped" stats | **Scrapped** for live data: the API has no skip data. Skips appear only from an imported Extended Streaming History (see Listening history). |
-| Rotating playlists the user doesn't own | **Scrapped.** The API only returns contents for playlists the user owns or collaborates on. |
+| Rotating playlists the user doesn't own | **Scrapped.** The API only lets the owner or a collaborator change a playlist. (Since Dec 2026 it lets anyone with access read one.) |
 | Social features / collaborative rotations | **Scrapped for now.** |
 | Apple Music | **Out of scope** (2026-11-27): its API can't remove tracks from library playlists. |
 | Notifications (email or push) | **Not planned.** Neither works here (`/me` returns no email, and there's no mobile app). Due songs show up when the user opens the app (a badge or count on Home). |
@@ -320,7 +320,7 @@ PlayLS approximates what the user listens to, so reviews can lean on "you listen
   - turnover, adds that got played, and imported skips.
 
 ## Demo mode (2026-11-24)
-A public demo at `/demo` lets anyone try PlayLS without a Spotify account. Spotify's Development Mode allowlist is capped at 5 people, so this is how PlayLS is shown to more.
+A public demo at `/demo` lets anyone try PlayLS without a Spotify account. Spotify's Personal-tier allowlist is capped at 5 people, so this is how PlayLS is shown to more.
 - **Accounts:**
   - A demo account is a `users` row with `provider = 'demo'` (`DEMO` in `database/models/user.py`). There's no new table.
   - `POST /api/demo/start` creates and seeds one (`services/demo/demo_service.py`):

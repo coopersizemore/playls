@@ -160,7 +160,7 @@ Severity: **High** = can silently lose or corrupt review state. **Medium** = wro
 1. **Revoked app access or a dead refresh token (Medium).**
    - Every sync fails, and the cron fails silently for that user. Auto rotations stop turning over.
    - The UI only shows "Couldn't reach Spotify." There's no "reconnect Spotify" prompt unless scopes are missing.
-   - Removing a user from the Development Mode allowlist looks the same (403s).
+   - Removing a user from the Personal-tier allowlist looks the same (403s).
    - **Fix:** detect a failed refresh (`invalid_grant`) and send the user through login again.
 2. **Quota exhausted (Medium).**
    - It's shared across every app on the developer account, so it can be used up by something other than PlayLS.

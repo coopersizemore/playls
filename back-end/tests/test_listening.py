@@ -394,6 +394,47 @@ def test_rediscover_looks_up_account_data_songs_once(client, db, user, spotify):
     assert sum(1 for c in spotify.calls if c[0] == "search") == searches
 
 
+def test_rediscover_fills_in_imported_songs_with_one_batch_lookup(client, db, user, spotify):
+    rid = _busy_rotation(client, db, user, spotify)
+    rows = [_export_row(t, d + i) for i, t in enumerate(("old1", "old2", "gone"))
+            for d in (120, 130, 140, 150, 160, 170)]
+    client.post("/api/user/me/listening/import", json={"rows": rows})
+    spotify.catalog["old1"] = track_object("old1", name="Song old1")
+    spotify.catalog["old2"] = {**track_object("old2", name="Song old2"), "is_playable": False}
+    # "gone" isn't on Spotify any more (a null slot)
+    deck = client.get(f"/api/rotation/{rid}/restock/deck/rediscover").json()
+    assert [c["track_id"] for c in deck["items"]] == ["old1"]
+    assert deck["items"][0]["image_url"] == "img"
+    lookups = [c for c in spotify.calls if c[0] == "get_tracks"]
+    assert len(lookups) == 1 and set(lookups[0][1]) == {"old1", "old2", "gone"}
+    # The plays keep the artwork, so only the songs still without it are looked up again
+    assert {p.image_url for p in db.query(PlayEventDB).filter_by(track_id="old1")} == {"img"}
+    client.get(f"/api/rotation/{rid}/restock/deck/rediscover")
+    assert set([c for c in spotify.calls if c[0] == "get_tracks"][-1][1]) == {"old2", "gone"}
+
+
+def test_rediscover_keeps_imported_songs_when_the_batch_lookup_fails(client, db, user, spotify):
+    rid = _busy_rotation(client, db, user, spotify)
+    client.post("/api/user/me/listening/import",
+                json={"rows": [_export_row("old1", d) for d in (120, 130, 140, 150, 160, 170)]})
+    spotify.fail = True
+    deck = client.get(f"/api/rotation/{rid}/restock/deck/rediscover").json()
+    assert [(c["track_id"], c["image_url"]) for c in deck["items"]] == [("old1", None)]
+
+
+def test_account_data_lookup_prefers_the_best_match(client, db, user, spotify):
+    rid = _busy_rotation(client, db, user, spotify)
+    old = [_account_row("Old Song", "Old Artist", 60 * 24 * d) for d in (120, 130, 140, 150, 160, 170)]
+    client.post("/api/user/me/listening/import", json={"rows": old})
+    query = 'track:"Old Song" artist:"Old Artist"'
+    spotify.search_results[query] = [
+        track_object("cover", name="Old Song (Cover)", artists=(("Old Artist", "ar"),)),
+    ]
+    spotify.best_matches[query] = track_object("real1", name="Old Song", artists=(("Old Artist", "ar"),))
+    deck = client.get(f"/api/rotation/{rid}/restock/deck/rediscover").json()
+    assert [c["track_id"] for c in deck["items"]] == ["real1"]
+
+
 def test_import_validation(client, db, user):
     assert client.post("/api/user/me/listening/import", json={"rows": [{"ts": "x"}]}).status_code == 422
     bad_uri = {**_export_row("a", 1), "uri": "spotify:episode:abc"}

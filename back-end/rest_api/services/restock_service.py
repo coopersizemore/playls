@@ -460,7 +460,8 @@ async def rediscover_deck(
 
     Songs known only from the account-data export have no Spotify id yet: those near the top of
     the deck are looked up (a few per load; see listening.resolve_imported_song), and the ones
-    search couldn't find are left out."""
+    search couldn't find are left out. Songs from an Extended history import have an id but no
+    artwork: the deck's are filled in with one batch lookup (listening.fill_imported_details)."""
     now = utcnow()
     recent_start = now - timedelta(days=REDISCOVER_RECENT_DAYS)
     if not listening.enabled(user) or user.listening_since is None or user.listening_since > recent_start:
@@ -535,6 +536,20 @@ async def rediscover_deck(
                 continue
             meta = found
         items.append(_candidate(meta, REDISCOVER, reason=reason, score=round(w, 4)))
+    # Songs known only from an Extended history import have no artwork: look them up in one
+    # batch, and leave out the ones Spotify no longer has a playable version of
+    bare = [c.track_id for c in items if not c.image_url]
+    if bare:
+        details = await listening.fill_imported_details(db, user, bare)
+        kept = []
+        for c in items:
+            if c.track_id in details:
+                if details[c.track_id] is None:
+                    continue
+                d = details[c.track_id]
+                c.image_url, c.album, c.duration_ms = d["image_url"], d["album"] or c.album, d["duration_ms"]
+            kept.append(c)
+        items = kept
     return DeckOut(source=REDISCOVER, items=with_listening(db, user, items))
 
 

@@ -157,12 +157,19 @@ class FakeSpotify:
     recent = []  # track objects, most recent first
     liked = []  # (track object, added_at iso)
     search_results = {}  # query -> list of track objects
+    best_matches = {}  # query -> track object returned as search's best_match
 
     async def get_track(self, track_id, user, db):
         self.calls.append(("get_track", track_id))
         if track_id not in self.catalog:
             raise SpotifyAPIError(404)
         return self.catalog[track_id]
+
+    async def get_tracks(self, track_ids, user, db):
+        self.calls.append(("get_tracks", tuple(track_ids)))
+        if self.fail:
+            raise SpotifyAPIError(500)
+        return [self.catalog.get(t) for t in track_ids]
 
     async def get_top_items(self, item_type, user, db, time_range="medium_term", limit=50):
         self.calls.append(("top", item_type, time_range))
@@ -216,11 +223,14 @@ class FakeSpotify:
             raise SpotifyAPIError(500)
         self.liked[:] = [(t, a) for t, a in self.liked if t["uri"] not in set(uris)]
 
-    async def search(self, query, user, db, search_type="track", limit=10, offset=0):
+    async def search(self, query, user, db, search_type="track", limit=10, offset=0, best_match=False):
         self.calls.append(("search", query, offset))
         items = self.search_results.get(query, [])
         more = offset + limit < len(items)
-        return {"tracks": {"items": items[offset:offset + limit], "next": "more" if more else None}}
+        out = {"tracks": {"items": items[offset:offset + limit], "next": "more" if more else None}}
+        if best_match:
+            out["best_match"] = {"items": [self.best_matches[query]] if query in self.best_matches else []}
+        return out
 
     async def add_items_to_playlist(self, playlist_id, uris, user, db, position=None):
         self.calls.append(("add", playlist_id, tuple(uris)))
@@ -245,9 +255,10 @@ class FakeSpotify:
 def spotify(monkeypatch):
     fake = FakeSpotify()
     fake.catalog, fake.top, fake.recent, fake.liked, fake.search_results = {}, {}, [], [], {}
+    fake.best_matches = {}
     fake.played = []
     for name in ("get_playlist", "get_all_playlist_items", "remove_items_from_playlist",
-                 "create_playlist", "rename_playlist", "get_user_playlists", "get_track", "get_top_items",
+                 "create_playlist", "rename_playlist", "get_user_playlists", "get_track", "get_tracks", "get_top_items",
                  "get_recently_played", "get_saved_tracks", "search", "add_items_to_playlist",
                  "get_saved_tracks_page", "get_all_saved_tracks", "save_to_library", "remove_from_library"):
         monkeypatch.setattr(SpotifyService, name, staticmethod(getattr(fake, name)))

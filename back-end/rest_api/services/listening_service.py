@@ -330,12 +330,16 @@ async def resolve_imported_song(db: orm.Session, user: UserDB, track_id: str) ->
     artist = (play.artists or "").split(", ")[0]
     query = f'track:"{play.title.replace(chr(34), "")}" artist:"{artist.replace(chr(34), "")}"'
     try:
-        result = await ss.search(query, user, db, "track", 5)
+        result = await ss.search(query, user, db, "track", 5, best_match=True)
     except (SpotifyAPIError, httpx.HTTPError):
         logger.warning("Lookup of an imported song failed", exc_info=True)
         return None  # try again next time
+    result = result or {}
+    # Spotify's best match first, then the regular results
+    candidates = [*((result.get("best_match") or {}).get("items") or []),
+                  *((result.get("tracks") or {}).get("items") or [])]
     meta = next((
-        m for m in map(track_meta, ((result or {}).get("tracks") or {}).get("items") or [])
+        m for m in map(track_meta, candidates)
         if m and song_key(m["title"], m["artists"]) == play.song_key
     ), None)
     plays = db.query(PlayEventDB).filter(PlayEventDB.user_id == user.id, PlayEventDB.track_id == track_id)
@@ -350,6 +354,37 @@ async def resolve_imported_song(db: orm.Session, user: UserDB, track_id: str) ->
         }, synchronize_session=False)
     db.commit()
     return meta
+
+
+async def fill_imported_details(
+    db: orm.Session, user: UserDB, track_ids: list[str]
+) -> dict[str, dict[str, Any] | None]:
+    """Spotify's details for songs whose plays came from an Extended Streaming History import
+    (real ids, but no artwork), in one batch lookup. Their plays get the artwork, album and
+    duration, so each song is looked up once. Returns track id -> meta, or None when Spotify
+    has no playable version; an id is missing from the result when the lookup failed."""
+    if not track_ids:
+        return {}
+    try:
+        tracks = await ss.get_tracks(track_ids, user, db)
+    except (SpotifyAPIError, httpx.HTTPError):
+        logger.warning("Batch lookup of imported songs failed", exc_info=True)
+        return {}
+    found: dict[str, dict[str, Any] | None] = {}
+    for track_id, track in zip(track_ids, tracks, strict=True):
+        meta = track_meta(track)
+        if meta is None or (track or {}).get("is_playable") is False:
+            found[track_id] = None
+            continue
+        found[track_id] = meta
+        if meta["image_url"]:
+            db.query(PlayEventDB).filter(
+                PlayEventDB.user_id == user.id, PlayEventDB.track_id == track_id, PlayEventDB.image_url.is_(None)
+            ).update({
+                "image_url": meta["image_url"], "album": meta["album"], "duration_ms": meta["duration_ms"],
+            }, synchronize_session=False)
+    db.commit()
+    return found
 
 
 # ---------- reading the history ----------

@@ -202,6 +202,10 @@ class DemoSpotify:
         return track
 
     @staticmethod
+    async def get_tracks(track_ids: list[str], user: UserDB, db: Session) -> list[dict[str, Any] | None]:
+        return [catalog().track(t) for t in track_ids]
+
+    @staticmethod
     async def get_top_items(
         item_type: str, user: UserDB, db: Session, time_range: str = "medium_term", limit: int = 50
     ) -> dict[str, Any]:
@@ -220,9 +224,13 @@ class DemoSpotify:
 
     @staticmethod
     async def search(
-        query: str, user: UserDB, db: Session, search_type: str = "track", limit: int = 10, offset: int = 0
+        query: str, user: UserDB, db: Session, search_type: str = "track", limit: int = 10, offset: int = 0,
+        best_match: bool = False,
     ) -> dict[str, Any]:
         limit = min(limit, SEARCH_LIMIT_MAX)
         items = catalog().search(query)
-        return {"tracks": {"items": items[offset:offset + limit], "total": len(items), "offset": offset,
-                           "limit": limit, "next": "more" if offset + limit < len(items) else None}}
+        out = {"tracks": {"items": items[offset:offset + limit], "total": len(items), "offset": offset,
+                          "limit": limit, "next": "more" if offset + limit < len(items) else None}}
+        if best_match:
+            out["best_match"] = {"items": items[:1]}
+        return out

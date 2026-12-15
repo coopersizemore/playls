@@ -27,6 +27,7 @@ PLAYLIST_ITEMS_PAGE_SIZE = 50  # max for GET /playlists/{id}/items
 PLAYLIST_MUTATION_BATCH = 100  # max URIs per add/remove request
 LIBRARY_MUTATION_BATCH = 40  # max URIs per PUT/DELETE /me/library
 SEARCH_LIMIT_MAX = 10
+TRACKS_LOOKUP_BATCH = 50  # ids per GET /tracks (Spotify allows 100; 50 keeps URLs short)
 # Playlist pages fetched at once after the first; kept low for the shared rate limit
 PLAYLIST_PAGE_CONCURRENCY = 4
 
@@ -356,8 +357,23 @@ class SpotifyService:
 
     @staticmethod
     async def get_track(track_id: str, user: UserDB, db: Session) -> dict[str, Any]:
-        """One track (the batch GET /tracks endpoint was removed in Feb 2026)."""
+        """One track."""
         return await SpotifyService.make_spotify_request(f"/tracks/{track_id}", user, db)
+
+    @staticmethod
+    async def get_tracks(track_ids: list[str], user: UserDB, db: Session) -> list[dict[str, Any] | None]:
+        """Several tracks (GET /tracks?ids=, back on the Personal tier since Dec 2026), with
+        is_playable (market=from_token). One slot per id, in request order; None when Spotify
+        has no such track or it's unavailable."""
+        out: list[dict[str, Any] | None] = []
+        for i in range(0, len(track_ids), TRACKS_LOOKUP_BATCH):
+            chunk = track_ids[i:i + TRACKS_LOOKUP_BATCH]
+            body = await SpotifyService.make_spotify_request(
+                "/tracks", user, db, params={"ids": ",".join(chunk), "market": "from_token"}
+            )
+            slots = (body or {}).get("tracks") or []
+            out.extend(slots[j] if j < len(slots) else None for j in range(len(chunk)))
+        return out
 
     @staticmethod
     async def get_top_items(
@@ -391,8 +407,12 @@ class SpotifyService:
         search_type: str = "track",
         limit: int = SEARCH_LIMIT_MAX,
         offset: int = 0,
+        best_match: bool = False,
     ) -> dict[str, Any]:
+        """best_match adds Spotify's single best result as `best_match.items` (Dec 2026)."""
         params = {"q": query, "type": search_type, "limit": min(limit, SEARCH_LIMIT_MAX), "offset": offset}
+        if best_match:
+            params["best_match"] = "true"
         return await SpotifyService.make_spotify_request("/search", user, db, params=params)
 
 
@@ -405,6 +425,7 @@ _DEMO_ROUTED = (
     "get_user_playlists", "get_playlist", "get_playlist_items_page", "get_all_playlist_items",
     "get_saved_tracks_page", "get_all_saved_tracks", "save_to_library", "remove_from_library",
     "add_items_to_playlist", "remove_items_from_playlist", "create_playlist", "rename_playlist", "get_track",
+    "get_tracks",
     "get_top_items", "get_recently_played", "get_saved_tracks", "search",
 )
 
